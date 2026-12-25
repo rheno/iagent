@@ -90,7 +90,9 @@ enum HTTP {
                 if body.count > 16_000 { break }
             }
             let text = String(decoding: body, as: UTF8.self)
-            if retryable.contains(http.statusCode), attempt < 3 {
+            // A spent ChatGPT plan is a 429 too, but waiting a few seconds won't refill it.
+            let planSpent = text.contains("subscription_sharing_usage_limit_exceeded")
+            if retryable.contains(http.statusCode), attempt < 3, !planSpent {
                 attempt += 1
                 // The server's value is untrusted: a negative or NaN delay would trap in UInt64(_:).
                 let retryAfter = http.value(forHTTPHeaderField: "retry-after").flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }

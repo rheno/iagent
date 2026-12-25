@@ -3,7 +3,9 @@ import Foundation
 /// Native Anthropic Messages API (raw HTTP + SSE; there is no official Swift SDK).
 final class AnthropicProvider: LLMProvider {
     let baseURL: URL
-    let apiKey: String
+    /// An API key, or for the browser login a source of short-lived access tokens.
+    let apiKey: String?
+    let accessToken: (() async throws -> String)?
     var model: String
     let maxTokens: Int
     let effort: String?
@@ -18,10 +20,11 @@ final class AnthropicProvider: LLMProvider {
     /// Models that accept server-side refusal fallbacks in the `"default"` form.
     private static let fallbackModels: Set<String> = ["claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"]
 
-    init(baseURL: URL, apiKey: String, model: String, maxTokens: Int, effort: String?, thinking: Bool,
+    init(baseURL: URL, apiKey: String? = nil, accessToken: (() async throws -> String)? = nil, model: String, maxTokens: Int, effort: String?, thinking: Bool,
          extraHeaders: [String: String]) {
         self.baseURL = baseURL
         self.apiKey = apiKey
+        self.accessToken = accessToken
         self.model = model
         self.maxTokens = maxTokens
         self.effort = effort
@@ -61,7 +64,7 @@ final class AnthropicProvider: LLMProvider {
         var req = URLRequest(url: baseURL.appendingPathComponent("v1/messages"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        try await authorize(&req)
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         if isFirstParty && Self.fallbackModels.contains(model) {
             // On a safety-classifier decline, the API re-runs the turn on a fallback model.
@@ -71,6 +74,15 @@ final class AnthropicProvider: LLMProvider {
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = try JSON.data(body)
         return try await parse(HTTP.streamLines(req), callbacks: callbacks)
+    }
+
+    /// Access tokens go in `Authorization`; `x-api-key` is only for API keys.
+    func authorize(_ req: inout URLRequest) async throws {
+        if let accessToken {
+            req.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
+        } else {
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        }
     }
 
     /// Builds the turn from the SSE lines. A stream that ends before the stop reason (`message_delta`, sent after

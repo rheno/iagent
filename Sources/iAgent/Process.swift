@@ -52,7 +52,7 @@ func systemExecutable(_ name: String) -> URL? {
 /// System tools run from their system folder; others (Homebrew's idevice_id …) are resolved on PATH via
 /// /usr/bin/env. Honors task cancellation and a timeout.
 func runCommand(_ argv: [String], cwd: URL? = nil, timeout: Double = 60, stdin: Data? = nil,
-                mergeStderr: Bool = false) async throws -> CommandResult {
+                mergeStderr: Bool = false, environment: [String: String]? = nil) async throws -> CommandResult {
     precondition(!argv.isEmpty)
     let process = Process()
     if let exe = systemExecutable(argv[0]) {
@@ -62,7 +62,7 @@ func runCommand(_ argv: [String], cwd: URL? = nil, timeout: Double = 60, stdin: 
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = argv
     }
-    process.environment = SecretEnv.childEnvironment
+    process.environment = environment ?? SecretEnv.childEnvironment
     if let cwd { process.currentDirectoryURL = cwd }
 
     let outPipe = Pipe()

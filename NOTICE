@@ -2,3 +2,7 @@ iAgent
 Copyright 2026 The iAgent Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Releases include the ant CLI, unmodified, as iagent-ant
+(https://github.com/anthropics/anthropic-cli). Copyright Anthropic, PBC.
+Its licenses are in iagent-ant.LICENSE.

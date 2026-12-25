@@ -18,13 +18,19 @@ USAGE
   iagent -p "prompt" [options]       one-shot: run the task, print, exit
   echo "prompt" | iagent [options]   one-shot from stdin
 
+SIGN IN
+  iagent --login                     choose how to log in from a menu
+  iagent --login anthropic           log in to the Claude Console
+  iagent --login openai              Sign in with ChatGPT (add --new-account to switch accounts)
+  iagent --logout <anthropic|openai>
+
 OPTIONS
-  --provider <name>     anthropic | openai | openrouter | fm | ollama | lmstudio | mlx (default: from API key env
-                        vars; with none, or with --local, Apple's on-device model via fm)
+  --provider <name>     anthropic | openai | openrouter | fm | ollama | lmstudio | mlx (default: the one you are
+                        signed in to, then OPENROUTER_API_KEY; else, or with --local, Apple's on-device model via fm)
   -m, --model <id>      model id, e.g. claude-opus-5-5, gpt-5, qwen3-coder, anthropic/claude-sonnet-5-5
   --base-url <url>      any OpenAI-compatible endpoint (e.g. http://localhost:8000/v1)
   --kind <openai|anthropic>  API dialect for a custom --base-url (default: openai)
-  --api-key-env <VAR>   read the API key from this environment variable
+  --api-key-env <VAR>   use the API key in this environment variable instead of a sign-in
   --max-tokens <n>      max output tokens per model call
   --effort <level>      Anthropic effort: low | medium | high | xhigh | max (default: high)
   --no-thinking         don't request adaptive thinking (Anthropic)
@@ -72,6 +78,8 @@ var cwdPath = FileManager.default.currentDirectoryPath
 var flags = Config()   // CLI values, applied last
 var cliSet: Set<String> = []
 var directTool: (name: String, args: String)?
+var signIn: (provider: String, out: Bool)?
+var newAccount = false
 
 do {
     var args = Array(CommandLine.arguments.dropFirst())
@@ -101,6 +109,10 @@ do {
         case "--yolo", "--dangerously-skip-permissions": flags.autoApprove = true
         case "--no-apple": flags.appleTools = false; cliSet.insert("appleTools")
         case "--local": flags.localOnly = true; cliSet.insert("localOnly")
+        case "--login":   // without a name: pick one from the menu
+            signIn = (args.first.map { !$0.hasPrefix("-") } ?? false ? args.removeFirst() : SSO.menu, false)
+        case "--logout": signIn = (try value(a), true)
+        case "--new-account": newAccount = true
         case "--run-tool": directTool = (try value(a), try value(a))
         case "-C", "--cwd": cwdPath = (try value(a) as NSString).expandingTildeInPath
         default:
@@ -115,6 +127,17 @@ do {
 } catch {
     emitError("error: \(error)")
     exit(2)
+}
+
+if let signIn {
+    do {
+        if config.localOnly { throw AgentError("Local-only mode is on, so iAgent won't sign in to or out of a cloud provider") }
+        if signIn.out { try await SSO.logout(signIn.provider) } else { try await SSO.login(signIn.provider, newAccount: newAccount) }
+        exit(0)
+    } catch {
+        emitError("error: \(error)")
+        exit(1)
+    }
 }
 
 var isDir: ObjCBool = false
@@ -143,6 +166,7 @@ if let direct = directTool {
 }
 
 for warning in config.warnings { emitError("warning: \(warning)") }
+if let warning = config.ignoredKeyWarning(ProcessInfo.processInfo.environment) { emitError("warning: \(warning)") }
 
 let provider: LLMProvider
 do {

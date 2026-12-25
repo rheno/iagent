@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg" alt="Platform: macOS 14+">
   <img src="https://img.shields.io/badge/Swift-5.9%2B-orange.svg" alt="Swift 5.9+">
-  <img src="https://img.shields.io/badge/dependencies-none-brightgreen.svg" alt="No third-party dependencies">
+  <img src="https://img.shields.io/badge/Swift_packages-none-brightgreen.svg" alt="No third-party Swift packages">
 </p>
 
 ## Contents
@@ -35,7 +35,7 @@
 
 ## Overview
 
-iAgent is a Claude-Code-style terminal agent written in Swift, with no third-party dependencies. It is wired into the Apple ecosystem: Mac, iPhone, iPad, Watch, Apple TV, AirPods, iCloud data. You can point it at any model:
+iAgent is a Claude-Code-style terminal agent written in Swift, with no third-party packages. The one bundled program is Anthropic's `ant` CLI, used only for the Anthropic login. It is wired into the Apple ecosystem: Mac, iPhone, iPad, Watch, Apple TV, AirPods, iCloud data. You can point it at any model:
 
 - **Any OpenAI-compatible server**: OpenAI, OpenRouter, Ollama, LM Studio, vLLM, LiteLLM, Groq, DeepSeek, Together, …
 - **Anthropic API** (native Messages API with streaming, adaptive thinking, and prompt caching)
@@ -52,7 +52,7 @@ The coding tools are `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `ba
 - macOS 14 or later (Apple's on-device model needs macOS 27 with Apple Intelligence)
 - Swift 5.9 or later (Xcode or the Command Line Tools)
 - Optional: Xcode, for iPhone/iPad management and simulators
-- A model: an API key for a cloud provider, or a local server such as Ollama, LM Studio or mlx-lm
+- A model: a browser sign-in for Anthropic or OpenAI (see [Signing in](#signing-in)), an API key for another cloud provider, or a local server such as Ollama, LM Studio or mlx-lm
 
 ## Installation
 
@@ -60,7 +60,7 @@ The coding tools are `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `ba
 git clone https://github.com/rheno/iagent.git
 cd iagent
 scripts/build-release.sh                   # release build, signed with the hardened runtime → dist/iagent
-cp dist/iagent /usr/local/bin/             # or anywhere on PATH
+cp dist/iagent dist/iagent-ant /usr/local/bin/   # or anywhere on PATH, but keep them together
 iagent --help
 ```
 
@@ -160,7 +160,7 @@ tools always run from `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`, so a folder on
 or `IAGENT_LOCAL_ONLY=1`. In this mode:
 
 - The model server must be on this Mac (`localhost`, `127.0.0.1`, `::1`). Cloud APIs and LAN servers are refused, and
-  the provider defaults to Apple's on-device model (`fm`) even if an API key is set. With `-m <model>`, or on a Mac without
+  the provider defaults to Apple's on-device model (`fm`) even if you are signed in to a cloud provider. With `-m <model>`, or on a Mac without
   `fm`, it defaults to Ollama instead. Example: `iagent --local -m qwen3-coder`.
 - Tools that send data elsewhere are removed: `web_fetch`, `messages`, `airdrop`, `shortcuts`, `applescript`,
   `ios_device`, `apple_devices`.
@@ -181,7 +181,7 @@ On macOS 27 with Apple Intelligence on, the model is already on your Mac. Agree 
 
 ```bash
 sudo fm license        # once per Mac
-iagent --local         # or just `iagent` when no API key is set
+iagent --local         # or just `iagent` when you aren't signed in to a provider
 ```
 
 iAgent starts `fm serve` on `127.0.0.1:8642` and stops it again when it exits. If a server is already listening
@@ -252,10 +252,10 @@ Small models may struggle with the full tool list. Add `--no-apple` to drop the 
 
 ## Choosing a model
 
-| Provider | Command | Key env var |
+| Provider | Command | Sign-in or key env var |
 |---|---|---|
-| Anthropic | `iagent --provider anthropic` (default model `claude-opus-5-5`) | `ANTHROPIC_API_KEY` |
-| OpenAI | `iagent --provider openai -m gpt-5` | `OPENAI_API_KEY` |
+| Anthropic | `iagent --provider anthropic` (default model `claude-opus-5-5`) | `iagent --login anthropic` |
+| OpenAI | `iagent --provider openai -m <id>` (the sign-in lists your models) | `iagent --login openai` |
 | OpenRouter | `iagent --provider openrouter -m qwen/qwen3-coder` | `OPENROUTER_API_KEY` |
 | Apple on-device | `iagent --provider fm` (model `system`) | – |
 | Ollama | `iagent --provider ollama -m qwen3-coder` | – |
@@ -264,9 +264,25 @@ Small models may struggle with the full tool list. Add `--no-apple` to drop the 
 | Any OpenAI-compatible | `iagent --base-url http://host:8000/v1 -m <id> --api-key-env MY_KEY` | your choice |
 | Anthropic-compatible gateway | `iagent --base-url https://gw.example.com --kind anthropic -m <id>` | `ANTHROPIC_API_KEY` |
 
-If you don't pass `--provider`, the provider is picked from the first key env var that is set: `ANTHROPIC_API_KEY`, then `OPENAI_API_KEY`, then `OPENROUTER_API_KEY`. If none are set, it uses Apple's on-device model (`fm`). On a Mac without `fm`, or when `-m` names another model, it uses local Ollama.
+If you don't pass `--provider`, iAgent uses Anthropic if you are signed in there, then OpenAI, then OpenRouter if `OPENROUTER_API_KEY` is set. Otherwise it uses Apple's on-device model (`fm`). On a Mac without `fm`, or when `-m` names another model, it uses local Ollama.
 
 The model needs to support tool/function calling. Small local models often struggle with multi-step agent work.
+
+## Signing in
+
+Anthropic and OpenAI open your browser to log in, so no key goes into an environment variable or a file:
+
+```bash
+iagent --login                      # choose from a menu, or name the provider:
+iagent --login anthropic            # opens the Claude Console
+iagent --login openai               # Continue with ChatGPT
+iagent --logout openai              # or anthropic
+```
+
+- **Anthropic** opens the [Claude Console](https://platform.claude.com), where you log in and pick a workspace. There is no key to create or copy. The login is done by Anthropic's own [`ant` CLI](https://github.com/anthropics/anthropic-cli), which ships next to iAgent as `iagent-ant`, so keep the two files in the same folder. It is kept in `~/.iagent/anthropic`, separate from any `ant` or Claude Code login, and renewed for you; after some weeks you log in again. Usage is billed to your Console organization, not to a claude.ai plan; Anthropic [doesn't let other apps offer claude.ai login](https://code.claude.com/docs/en/legal-and-compliance). Max, Ultra and Team plans include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) you can claim for your Console organization.
+- **OpenAI** uses your ChatGPT plan ([Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), a preview; needs an eligible plan such as Plus or Pro). Manage or limit iAgent's share in [ChatGPT usage settings](https://chatgpt.com/settings/usage). The sign-in is kept in your macOS Keychain. After you rebuild iAgent, macOS may ask once whether the new binary may use it. `--max-tokens` has no effect here, since OpenAI doesn't accept it on this route. To switch accounts, run `iagent --login openai --new-account`.
+- **`ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are no longer used for these two APIs.** Where no browser is available, such as in CI, choose a key explicitly: `--api-key-env ANTHROPIC_API_KEY`, `apiKeyEnv` or `apiKeyKeychain` in the config, or `IAGENT_API_KEY`.
+- A sign-in is sent only to `api.anthropic.com` or `api.openai.com`. Gateways and other servers (`--base-url`) keep using their own API key.
 
 ## Config file
 
@@ -289,13 +305,13 @@ To switch profiles for a single run: `IAGENT_PROFILE=claude iagent`. Other env v
 
 Keys: `provider`, `kind` (`openai`|`anthropic`), `baseURL`, `model`, `apiKey`, `apiKeyEnv`, `apiKeyKeychain` (+ optional `apiKeyKeychainAccount`), `maxTokens`, `effort`, `thinking` (bool), `headers`, `allowInsecureHTTP` (bool), `appleTools` (bool), `localOnly` (bool), `trustedProjects` (list of folders).
 
-Store the API key in the macOS Keychain instead of the file:
+For a provider that needs an API key, store the key in the macOS Keychain instead of the file:
 
 ```bash
-security add-generic-password -s iagent-anthropic -a iagent -w   # prompts for the key
+security add-generic-password -s iagent-openrouter -a iagent -w   # prompts for the key
 ```
 
-Then reference it in the profile: `{ "provider": "anthropic", "apiKeyKeychain": "iagent-anthropic" }`. Never put a plaintext `apiKey` in the file. If you must, `chmod 600 ~/.iagent/config.json`; iAgent warns if other users can read a config that holds an `apiKey` or a credential header such as `Authorization` or `X-Api-Key`.
+Then reference it in the profile: `{ "provider": "openrouter", "apiKeyKeychain": "iagent-openrouter" }`. Never put a plaintext `apiKey` in the file. If you must, `chmod 600 ~/.iagent/config.json`; iAgent warns if other users can read a config that holds an `apiKey` or a credential header such as `Authorization` or `X-Api-Key`.
 
 Remote servers must use `https://`. Plain `http://` is accepted only for localhost/LAN servers such as Ollama and LM Studio.
 
@@ -327,6 +343,7 @@ Non-interactive runs (`-p` with piped input, CI) can't ask, so they load instruc
 
 ```bash
 swift build                                         # debug build → .build/debug/iagent
+scripts/fetch-ant.sh                                # once, for --login anthropic in the debug build
 swift test < /dev/null                              # run the test suite
 .build/debug/iagent --run-tool glob '{"pattern":"**/*.swift"}'   # exercise a tool without a model or API key
 ```
@@ -365,6 +382,7 @@ Tests/iAgentTests/
 Info.plist                 privacy usage descriptions embedded into the binary
 iAgent.entitlements        hardened-runtime entitlements (Apple Events, Calendars, Contacts only)
 scripts/build-release.sh   signed release build
+scripts/fetch-ant.sh       downloads and checks the pinned ant CLI (iagent-ant)
 SECURITY.md                threat model, controls, standards mapping, residual risks
 AGENTS.md                  architecture and conventions for contributors and coding agents
 LICENSE                    Apache License 2.0
@@ -379,7 +397,7 @@ Contributions are welcome: bug reports, fixes, new tools and documentation.
 1. Fork the repository and create a branch from `main`.
 2. Read [AGENTS.md](AGENTS.md) for the architecture, conventions and hard constraints, and [SECURITY.md](SECURITY.md)
    before touching permission, path, process or network code.
-3. Keep the project free of third-party dependencies (Apple frameworks only).
+3. Keep the project free of third-party dependencies (Apple frameworks only; the bundled `ant` CLI is the one exception).
 4. Add or update tests. A security change must keep `SecurityTests.swift` green and add a regression test.
 5. Run `swift build` and `swift test < /dev/null`, then open a pull request that explains what changed and why.
 

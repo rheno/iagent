@@ -166,6 +166,19 @@ struct Config {
             throw AgentError("Refusing plain-HTTP connection to \(url.host ?? urlString): prompts and the API key would be sent unencrypted. Use https, or set \"allowInsecureHTTP\": true in the config if you really mean it.")
         }
         let base = preset ?? presets[resolvedKind == .anthropic ? "anthropic" : "custom"]
+        if usesSSO(url, kind: resolvedKind) {
+            Redact.registerCredentials(headers)
+            guard let model = model ?? base?.defaultModel else {
+                throw AgentError("No model set for provider '\(name)'. Pass --model <id>; iagent --login openai lists the ones your ChatGPT plan has.")
+            }
+            switch resolvedKind {
+            case .anthropic:
+                return AnthropicProvider(baseURL: url, accessToken: AnthropicLogin.accessToken, model: model, maxTokens: maxTokens ?? 64_000, effort: effort ?? "high",
+                                         thinking: thinking, extraHeaders: headers)
+            case .openai:
+                return OpenAIResponsesProvider(baseURL: url, model: model, extraHeaders: headers) { try await OpenAISSO.shared.accessToken() }
+            }
+        }
         let keyEnv = apiKeyEnv ?? base?.keyEnv
         if let keyEnv { SecretEnv.names.insert(keyEnv) }
         let key = try apiKey ?? keychainKey() ?? keyEnv.flatMap { env[$0] }
@@ -213,11 +226,29 @@ struct Config {
         return key
     }
 
-    private func autodetectProvider(_ env: [String: String]) -> String {
+    /// Anthropic's and OpenAI's own APIs use the browser sign-in. ANTHROPIC_API_KEY and OPENAI_API_KEY no longer count
+    /// there; a key chosen for iAgent itself (apiKeyEnv, Keychain item, IAGENT_API_KEY) still does, e.g. for CI.
+    func usesSSO(_ url: URL, kind: ProviderKind) -> Bool {
+        SSO.applies(to: url, kind: kind) && !hasExplicitKey
+    }
+
+    private var hasExplicitKey: Bool { apiKey != nil || apiKeyEnv != nil || apiKeyKeychain != nil }
+
+    func autodetectProvider(_ env: [String: String], anthropic: @autoclosure () -> Bool = AnthropicLogin.isSignedIn,
+                            openai: @autoclosure () -> Bool = OpenAISSO.isSignedIn) -> String {
         if baseURL != nil { return "custom" }
-        if env["ANTHROPIC_API_KEY"] != nil { return "anthropic" }
-        if env["OPENAI_API_KEY"] != nil { return "openai" }
+        if anthropic() { return "anthropic" }
+        if openai() { return "openai" }
         if env["OPENROUTER_API_KEY"] != nil { return "openrouter" }
         return localDefault
+    }
+
+    /// Tells users who relied on a key env var why iAgent no longer picks that provider.
+    func ignoredKeyWarning(_ env: [String: String]) -> String? {
+        guard !localOnly, !hasExplicitKey, provider == nil, baseURL == nil else { return nil }
+        let picked = providerName
+        let ignored = [("ANTHROPIC_API_KEY", "anthropic"), ("OPENAI_API_KEY", "openai")].filter { env[$0.0] != nil }
+        guard let first = ignored.first, !ignored.contains(where: { $0.1 == picked }) else { return nil }
+        return "\(first.0) is no longer used to choose a model, so this session uses '\(picked)'. Sign in with: iagent --login \(first.1)"
     }
 }

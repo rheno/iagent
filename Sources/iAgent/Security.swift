@@ -56,7 +56,7 @@ enum PathPolicy {
     /// writing them can plant persistence. Both always need explicit confirmation.
     private static let sensitiveComponents: Set<String> = [
         ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".gcloud", ".config/gcloud", "keychains",
-        ".password-store", ".iagent", ".config/gh",
+        ".password-store", ".iagent", ".config/gh", ".config/anthropic",
     ]
     private static let sensitiveNames: Set<String> = [
         ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf", "credentials", "credentials.json",

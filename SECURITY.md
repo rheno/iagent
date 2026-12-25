@@ -13,7 +13,7 @@ The last review was on 2026-10-17 against v0.3.2. Every control below has a regr
 | Asset | Threats |
 |---|---|
 | Secrets on disk: `.env`, SSH/cloud keys, Keychain, shell startup files | Leaked to the model provider or to a third-party host. Persistence planted in them. |
-| LLM API key | Stolen through child processes, redirects, cleartext transport, or world-readable config. |
+| LLM API key or sign-in token | Stolen through child processes, redirects, cleartext transport, or world-readable config. |
 | Personal data: contacts, notes, reminders, calendar, clipboard, messages | Read without consent. Messages sent to other people. |
 | Your terminal | Escape-sequence injection that forges output or approval prompts. |
 | Your Mac and devices | Destructive commands, app installs, argument/command injection, resource exhaustion. |
@@ -39,7 +39,7 @@ The last review was on 2026-10-17 against v0.3.2. Every control below has a regr
 
 ### Data exfiltration and secrets (OWASP LLM02, CWE-200/312/522/732)
 
-- **Secret files are never sent to a cloud model.** Reads of `.env*`, `.envrc`, `~/.ssh`, `~/.config/gh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, Keychains, `*.pem/*.key/*.p12`, `.netrc`, `.git-credentials`, `~/.iagent`, and similar are blocked outright (approval level `blocked`, which neither the user nor `--yolo` can override). In local-only mode they can be read after confirming each time. Writing them always needs confirmation.
+- **Secret files are never sent to a cloud model.** Reads of `.env*`, `.envrc`, `~/.ssh`, `~/.config/gh`, `~/.config/anthropic`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, Keychains, `*.pem/*.key/*.p12`, `.netrc`, `.git-credentials`, `~/.iagent`, and similar are blocked outright (approval level `blocked`, which neither the user nor `--yolo` can override). In local-only mode they can be read after confirming each time. Writing them always needs confirmation.
 - **Secrets are masked before anything reaches the model** (`Redact`). This covers the user's messages, every tool result and error, and the project instruction files in the system prompt. Masked items: well-known token formats (Anthropic, OpenAI, GitHub, GitLab, Slack, AWS, Google, Stripe, npm, Hugging Face, JWT), private key blocks, URL passwords, `Bearer`/`Basic` tokens, `password=`/`token:`-style values containing letters and digits, the resolved API key, and the value of every environment variable or custom `headers` entry whose name contains KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, AUTH or COOKIE (for `Bearer <token>` values, the token on its own too). The user sees a "masked N secrets" notice each time.
 - **Symlinks are resolved first.** So `innocent.txt -> ~/.ssh/id_rsa` is caught.
 - **Hard links ask first.** A hard link can't be followed to its other names, so a hard-linked file inside the project (link count above 1) needs approval to read, scoped to that file, and `grep` skips it unless it is the path searched. Writes replace the file atomically, which breaks the link instead of writing through it.
@@ -47,15 +47,20 @@ The last review was on 2026-10-17 against v0.3.2. Every control below has a regr
 - **`grep` never opens secret files.** It tells the model how many it skipped.
 - **`web_fetch` asks per host.** This closes the "read a secret, then fetch `evil.example/?k=<secret>`" path. The other ways to reach a URL ask too: `mac open` per exact target and `simulator openurl` per exact URL.
 - **API keys are removed from child processes.** `bash`, `osascript` and every helper run without `*_API_KEY` in their environment, including any custom `apiKeyEnv`.
+- **Anthropic and OpenAI log in through the browser** (`AnthropicLogin.swift`, `SSO.swift`), so no key has to sit in an environment variable or a file.
+  - *Where tokens go:* only over https to the exact host that issued them (`SSO.applies`), so a gateway or look-alike base URL never receives one. Tokens are masked by `Redact`.
+  - *Anthropic:* the bundled `ant` CLI does the login and iAgent only asks it for a short-lived access token before each model call. The helper is run from iAgent's own folder, never from PATH, and only if it carries Anthropic's Developer ID signature (CWE-426). `ANTHROPIC_*` variables are removed from its environment, so none can point it at another server or credential.
+  - *OpenAI:* authorization code flow with PKCE (S256), and a random `state` and `nonce` per attempt. The callback listens on 127.0.0.1 only, and requests with the wrong `state` are ignored (CWE-352). The ID token's RS256 signature, issuer, audience, expiry and nonce are checked before anything is stored (CWE-347).
+  - *Storage:* the OpenAI tokens are kept in the Keychain through the Keychain API, so they never appear in a process's arguments and macOS asks before another program can read them (CWE-312). The Anthropic login is weaker here: `ant` keeps it in `~/.iagent/anthropic`, a plain file only your user can read. The model can't read that folder with the file tools, but other programs you run can. `--logout` revokes either session.
 - **Keys can live in the macOS Keychain** (`apiKeyKeychain`). A config file that other users can read triggers a startup warning when it contains an `apiKey` or a credential-named `headers` entry (`Authorization`, `X-Api-Key`), at the top level or in a profile.
 - **A provider chosen on the command line never gets another provider's credentials.** `--provider` drops the config's key, Keychain item and custom `headers` (a gateway token), and `--api-key-env` drops the config's key and Keychain item.
-- **Nothing is written to disk.** No transcript, cookie or cache is stored (sessions are ephemeral). Temporary files are deleted immediately.
+- **Nothing is written to disk, apart from the two logins in the Keychain.** No transcript, cookie or cache is stored (sessions are ephemeral). Temporary files are deleted immediately; an empty lock file in your private temp folder keeps two iAgent processes from renewing the same sign-in at once.
 
 ### Local-only mode (`--local`, `localOnly`, `IAGENT_LOCAL_ONLY`)
 
 In this mode, no data leaves the machine:
 
-- **Model server on loopback only.** `localhost`, `127.0.0.0/8` and `::1` are allowed. Cloud APIs and LAN addresses are refused, and the provider is never autodetected from a cloud API key.
+- **Model server on loopback only.** `localhost`, `127.0.0.0/8` and `::1` are allowed. Cloud APIs and LAN addresses are refused, the provider is never autodetected from a cloud sign-in or API key, and `--login`/`--logout` are refused.
 - **Apple's on-device model is the default** when `/usr/bin/fm` exists. iAgent starts `fm serve` bound to `127.0.0.1` only, without the API key env vars (`SecretEnv`), and stops it on exit. A server already listening on its port is reused only if `lsof` finds the listener among this user's processes; any local account can bind a loopback port, so another account's server is refused rather than sent the prompts.
 - **`apple_fm` reads files under `read_file`'s rules** (`PathPolicy.readApproval`): the file is processed on this Mac, but the answer goes back to the main model, so a secret file is blocked for a cloud model and confirmed every time in local-only mode. Arguments go to `fm respond` as `--opt=value` after `--`, so a value starting with `-` can't become an option. Files over 12,000 bytes are refused, and the temporary schema file is deleted after the call.
 - **Egress tools removed.** `web_fetch`, `messages`, `airdrop`, `shortcuts`, `applescript`, `ios_device` and `apple_devices` (Bonjour/Bluetooth scanning) are not offered to the model, and a call to one is refused.
@@ -90,7 +95,7 @@ In this mode, no data leaves the machine:
 
 ### Binary and platform (Apple platform security, OWASP LLM03 Supply Chain)
 
-- **No third-party dependencies.** Only Apple frameworks are used.
+- **No third-party packages.** Only Apple frameworks are linked. The one bundled program is Anthropic's `ant` CLI: `scripts/fetch-ant.sh` downloads a pinned version over https and stops unless its SHA-256 matches the one in the repository and its signature is Anthropic's. It doesn't update itself, so a security fix in `ant` needs a new iAgent release.
 - **`scripts/build-release.sh` signs with the hardened runtime** (no JIT, no `DYLD_*` injection, library validation on). It grants only three entitlements: Apple Events, Calendars/Reminders and Contacts. With `SIGN_IDENTITY` set, it produces a Developer ID build ready for notarization.
 - **macOS privacy permissions (TCC) apply to each data class.** The embedded `Info.plist` explains why each one is requested.
 
@@ -142,6 +147,7 @@ Each control was tested with harmless payloads on macOS 26.7; the controls added
   - The bundle id `--erase` was rejected.
 - **Transport:** plain HTTP to a remote host was refused, including names that only start like a LAN address (`10.0.0.1.evil.example`). A 307 redirect on the API was refused, and the redirect target never received the `Authorization` header. A cross-host `web_fetch` redirect wasn't followed.
 - **API keys:** `$OPENAI_API_KEY` was empty inside `bash`. With a config holding an OpenRouter Keychain item and a gateway `Authorization` header, `--provider anthropic` kept neither, and `--api-key-env` replaced the Keychain item.
+- **Sign-in:** tested against a fake token server and an in-memory store; the live sign-in pages are not covered by the tests. Tokens were not used for plain http, another port, a look-alike host or a gateway. Callbacks with the wrong `state` were ignored, and ones with another issuer or client ID were refused. ID tokens with a wrong nonce, audience, issuer, expiry, algorithm or signing key were refused, and a failed sign-in stored no token. Two simultaneous calls renewed the single-use refresh token once.
 - **Secret masking:** API keys of each known format, private key blocks, URL passwords, `.env`-style values and registered env values and credential-named custom headers (`Authorization: Bearer …`, `X-Api-Key`) were masked in tool results, while an ordinary header such as `X-Team` was not. Ordinary code such as `apiKey = config.apiKey` was left alone, and a full scan of this repository masked only the test fixture. A `read_file` of `.env` was blocked even with `--yolo`. Masking a 200,000-character line with no secret (base64- or minified-style runs) takes milliseconds; before the possessive patterns, 8,000 characters took about 10 seconds and grew quadratically.
 - **Local-only mode:** Anthropic and LAN model servers were refused. `web_fetch` was not offered and `mac open` was blocked. Inside sandboxed `bash`, `curl https://…`, raw sockets, DNS lookups, `open URL` and Apple Events to Finder and Mail all failed (compared against an unsandboxed run where the network worked), while git, swift and python ran normally. Before the 2026-10-17 fix, `getaddrinfo()` still resolved names inside the sandbox; now connecting to mDNSResponder's socket fails (the test sends no query), `localhost` still resolves, and writes into `Library/Mobile Documents` and `Library/CloudStorage` under a fake home failed while writes in the project worked.
 - **Look-alike names:** with `--yolo`, `write_file` of `.zſhrc` created the file zsh opens as `.zshrc` without asking before the fix; now `.zſhrc`, `.baſh_profile` and a Kelvin-sign `.pem` name ask every time. Reading `.awſ/credentialſ` was already blocked, because existing paths resolve to their on-disk spelling.
