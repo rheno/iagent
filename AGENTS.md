@@ -5,7 +5,7 @@ system prompt when run from this directory, so keep it short and accurate.
 
 ## What this is
 
-iAgent (`iagent`, v1.0.0) is a terminal coding agent written in Swift, in the style of Claude Code. It talks to
+iAgent (`iagent`, v1.1.0) is a terminal coding agent written in Swift, in the style of Claude Code. It talks to
 the Anthropic Messages API, OpenAI's Responses API (ChatGPT sign-in) or any OpenAI-compatible Chat Completions server,
 and gives the model:
 
