@@ -267,7 +267,6 @@ final class LineEditor {
         guard !options.isEmpty, enableRawMode() else { return nil }
         defer { disableRawMode() }
         let width = terminalWidth()
-        func clip(_ s: String) -> String { s.count > width - 6 ? String(s.prefix(width - 7)) + "…" : s }
         var selected = 0, drawn = 0
         func draw(erase: Bool = false) {
             var out = "\u{1B}[?25l" + (drawn > 0 ? "\u{1B}[\(drawn)A" : "") + "\r\u{1B}[J"
@@ -275,9 +274,7 @@ final class LineEditor {
                 write(out + "\u{1B}[?25h")
                 return
             }
-            let rows = [Style.bold("  " + clip(question))] + options.enumerated().map { i, o in
-                i == selected ? Style.cyan(Style.bold("  ❯ \(i + 1).")) + " " + Style.cyan(clip(o)) : Style.dim("    \(i + 1).") + " " + clip(o)
-            }
+            let rows = Self.menuRows(question, options, selected: selected, width: width)
             out += rows.joined(separator: "\r\n")
             drawn = rows.count - 1
             write(out)
@@ -304,6 +301,26 @@ final class LineEditor {
             draw()
         }
         return nil
+    }
+
+    /// One terminal row per entry. A row that wrapped would make `choose` erase too little, so that every key press
+    /// left another copy of the menu on screen.
+    static func menuRows(_ question: String, _ options: [String], selected: Int, width: Int) -> [String] {
+        func clip(_ s: String, after used: Int) -> String {
+            let room = max(width - 1 - used, 1)
+            guard s.reduce(0, { $0 + PromptLayout.columns($1) }) > room else { return s }
+            var kept = "", columns = 0
+            for c in s {
+                columns += PromptLayout.columns(c)
+                if columns > room - 1 { break }
+                kept.append(c)
+            }
+            return kept + "…"
+        }
+        return [Style.bold("  " + clip(question, after: 2))] + options.enumerated().map { i, o in
+            let label = clip(o, after: "  ❯ \(i + 1). ".count)
+            return i == selected ? Style.cyan(Style.bold("  ❯ \(i + 1).")) + " " + Style.cyan(label) : Style.dim("    \(i + 1).") + " " + label
+        }
     }
 
     // MARK: Drawing

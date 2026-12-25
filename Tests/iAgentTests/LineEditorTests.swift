@@ -90,6 +90,21 @@ import Testing
         #expect(l.rows == ["> 中文?[2J"] && l.cursorCol == 10)
     }
 
+    @Test func menuRowsNeverWrap() {
+        let long = ["Yes", "Yes, and don't ask again for bash [command: ls hello* 2>/dev/null; which cc clang gcc] this session", String(repeating: "中👍", count: 60)]
+        for width in [20, 80, 100, 101] {
+            for selected in long.indices {
+                let rows = LineEditor.menuRows("Allow " + long[1], long, selected: selected, width: width)
+                #expect(rows.count == 4)
+                for row in rows {
+                    let plain = row.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+                    #expect(plain.reduce(0) { $0 + PromptLayout.columns($1) } < width, "\(width): \(plain)")
+                }
+            }
+        }
+        #expect(LineEditor.menuRows("Q", ["Yes"], selected: 0, width: 80)[1].contains("Yes"))   // short labels stay whole
+    }
+
     @Test func decodesKeysSentAsCSIu() {
         typealias K = LineEditor.Key
         #expect(LineEditor.encodedKey("32u") == K.text(" "))               // Space under "report all keys"
